@@ -76,23 +76,32 @@ def sections(text):
 def assistant_config(path, proxy, server_args):
     """The assistant's own configuration for the run: IDENTITY alone, with the Pushover server as its only tool
     server, never asking before a call (an open question would carry over into the next request), and the proxy in
-    front of Ollama. Returns it with the address of Ollama. Never printed: it holds the assistant's secrets."""
+    front of Ollama. Returns it with the address of Ollama. Never printed: it holds the assistant's secrets.
+
+    The assistant asks before every tool its server does not mark as read-only unless a rule allows it (otomo
+    80028d1, which replaced a server's confirm = "never"); the rules in [mcp] of the copy allow every Pushover tool
+    and nothing else, as no other server is left."""
     text = path.read_text()
     config = tomllib.loads(text)
     upstream = config.get("llm", {}).get("ollama", {}).get("base_url")
     if not upstream or text.count(f'"{upstream}"') != 1:
         sys.exit(f"{path} needs llm.ollama.base_url, once, for the proxy to take its place")
+    unknown = sorted(set(config.get("mcp", {})) - {"servers", "permissions"})
+    if unknown:
+        sys.exit(f"{path}: [mcp] has {', '.join(unknown)}, which the copy would drop; run.py needs to learn them")
     kept = []
     for header, lines in sections(text):
-        if header == "[[mcp.servers]]" or (header or "").startswith("[identities."):
+        if header == "[[mcp.servers]]" or (header or "").startswith(("[identities.", "[mcp.")):
             continue
-        if header == "[[identities]]":
+        if header == "[mcp]":
+            lines = [f'[mcp]\npermissions = {{ allow = ["{SERVER}_*"] }}\n\n']
+        elif header == "[[identities]]":
             if not any(re.match(rf'\s*name\s*=\s*"{IDENTITY}"', line) for line in lines):
                 continue
             lines = [re.sub(r"^(\s*servers\s*=\s*)\[[^\]]*\]", rf'\1["{SERVER}"]', line) for line in lines
                      if not re.match(r"\s*ids\s*=", line)]
         kept.append((header, lines))
-    block = (f'[[mcp.servers]]\nname = "{SERVER}"\ntransport = "stdio"\nconfirm = "never"\n'
+    block = (f'[[mcp.servers]]\nname = "{SERVER}"\ntransport = "stdio"\n'
              f'command = {json.dumps(sys.executable)}\nargs = {json.dumps(server_args)}\n\n')
     at = next(i for i, (header, _) in enumerate(kept) if header == "[mcp]")
     kept.insert(at + 1, ("[[mcp.servers]]", [block]))
@@ -100,7 +109,10 @@ def assistant_config(path, proxy, server_args):
     checked = tomllib.loads(text)
     identities = checked.get("identities", [])
     assert [i["name"] for i in identities] == [IDENTITY] and identities[0]["servers"] == [SERVER], "identities"
+    # Rules of the identity would apply as well; it has none, and new ones need a look here.
+    assert "permissions" not in identities[0], "the identity's own permissions"
     assert [s["name"] for s in checked["mcp"]["servers"]] == [SERVER], "servers"
+    assert checked["mcp"]["permissions"] == {"allow": [f"{SERVER}_*"]}, "permissions"
     return text, upstream
 
 
