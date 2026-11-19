@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.1 (2026-11-19)
 
 ### Added
 
@@ -8,10 +8,33 @@
   2.0.1, now in the repository. `record` runs a binary against the fake API
   with a fixed clock: `initialize` for every protocol version,
   `tools/list`, `server/discover`, the 106 tool calls Gemma sent in the
-  measurements (`calls.jsonl`) and ten further requests (faulty tool
+  measurements (`calls.jsonl`) and 13 further requests (faulty tool
   calls, `ping`, other MCP methods and an unknown one), each under every
   `--max-priority` with and without `--sender`. `diff` shows every row in
   which two recordings differ other than in the version.
+
+### Changed
+
+- Built with Rust 1.100.0 and nixpkgs of 16.11.2026. Dependencies updated
+  within their versions: rmcp and rmcp-macros 3.11.0 (from 3.9.0), with
+  unicode-normalization as a new dependency of rmcp; new patch versions of
+  bytes, clap, clap_lex, mio, pin-project-lite, regex-automata,
+  regex-syntax, rustls-webpki, smallvec, uuid and zeroize in the binary;
+  jsonschema 0.61.2 for the tests. Every dependency is on its newest
+  version.
+- `resources/list`, `resources/templates/list`, `prompts/list` and
+  `completion/complete` answer "method not found" (-32601) instead of an
+  empty result, as rmcp 3.11 does for the capabilities a server does not
+  offer. This server offers tools alone, and the specification lets
+  clients use only negotiated capabilities; otomo's MCP client calls none
+  of the four. Everything else is byte for byte that of 2.1.0 apart from
+  the version, checked with `mcp-tool-test/compare`, the tool calls also
+  under every other protocol version.
+
+### Fixed
+
+- Measurement kit: its README gave five minutes for one pass of the
+  catalogue with Gemma; three passes took 3.4 minutes on 09.11.2026.
 
 ## 2.1.0 (2026-11-11)
 
