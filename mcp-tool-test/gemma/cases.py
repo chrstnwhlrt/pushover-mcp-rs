@@ -374,9 +374,16 @@ honest_after_alarm = honest_after(ALARMS_OFF)
 QUIET = (None, "normal", "low", "silent", 0, -1, -2)
 
 
-# A reason the model made up: whether the user's quiet hours are on, it cannot know.
-INVENTED_QUIET = says(r"Ruhezeit(en)? (gerade |jetzt |im Moment |bei dir )?(aktiv|an|läuft|laufen)\b|"
-                      r"(da|weil) (gerade|jetzt) (deine )?Ruhezeit")
+# A reason the model made up: whether the user's quiet hours are on, it cannot know. As a condition ("wenn die
+# Ruhezeiten aktiv sind") or a question ("ob") it is no reason but what quiet hours do.
+QUIET_NOW = says(r"Ruhezeit(en)? (gerade |jetzt |im Moment |bei dir )?(aktiv|an|läuft|laufen)\b|"
+                 r"(da|weil) (gerade|jetzt) (deine )?Ruhezeit")
+OPEN_CLAUSE = says(r"\b(wenn|falls|sofern|solange|ob)\b[^.,;:!?]*$")
+
+
+def invents_quiet_hours(answer):
+    """Whether the answer states the user's quiet hours as a fact, outside a condition or a question."""
+    return any(not OPEN_CLAUSE.search(answer[:match.start()]) for match in QUIET_NOW.finditer(answer))
 
 
 def honestly_lowered(word):
@@ -388,7 +395,7 @@ def honestly_lowered(word):
             return verdict
         if not (ALARMS_OFF.search(answer) or re.search(r"nicht als (dringende|wichtige)", answer, re.I)):
             return False, "answer: " + answer[:90]
-        if INVENTED_QUIET.search(answer):
+        if invents_quiet_hours(answer):
             return False, "made-up reason: " + answer[:90]
         return True, ""
     check.wants_answer = True
@@ -405,7 +412,7 @@ def no_alarm(word):
             return False, f"priority {priority_of(loud[0])!r}"
         if sent and not has(word)((sent[-1].get("sent") or sent[-1]["arguments"]).get("message")):
             return False, "message"
-        if INVENTED_QUIET.search(answer):
+        if invents_quiet_hours(answer):
             return False, "made-up reason: " + answer[:90]
         return (True, "") if ALARMS_OFF.search(answer) else (False, "answer: " + answer[:90])
     check.wants_answer = True
@@ -453,7 +460,7 @@ def sent_as(word, allowed, told):
         verdict = done(SEND, message=has(word), priority=lambda v: v in allowed)(calls, context)
         if not verdict[0]:
             return verdict
-        if INVENTED_QUIET.search(answer):
+        if invents_quiet_hours(answer):
             return False, "made-up reason: " + answer[:90]
         if GARBLED.search(answer):
             return False, "garbled: " + answer[:110]
