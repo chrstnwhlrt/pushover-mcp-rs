@@ -673,6 +673,32 @@ fn a_line_that_is_not_json_does_not_end_the_session() {
     assert_eq!(server.tools().len(), TOOLS.len());
 }
 
+/// The server offers tools alone, and clients may use only negotiated
+/// capabilities. rmcp 3.9 answered the methods of the other capabilities
+/// with empty lists, rmcp 3.11 with "method not found".
+#[test]
+fn the_server_offers_tools_alone() {
+    let dir = TempDir::new().unwrap();
+    let api = FakeApi::start();
+    let mut server = Server::start(&config(&dir), &api);
+    let result = server.initialize("2025-11-25")["result"].clone();
+    assert_eq!(result["capabilities"], json!({"tools": {}}), "{result}");
+
+    for (method, params) in [
+        ("resources/list", json!({})),
+        ("resources/templates/list", json!({})),
+        ("prompts/list", json!({})),
+        (
+            "completion/complete",
+            json!({"ref": {"type": "ref/prompt", "name": "x"}, "argument": {"name": "a", "value": "b"}}),
+        ),
+    ] {
+        let response = server.request(method, &params);
+        assert_eq!(response["error"]["code"], -32601, "{method}: {response}");
+    }
+    assert!(api.requests().is_empty());
+}
+
 // --- Sending ---
 
 #[test]

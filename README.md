@@ -431,7 +431,7 @@ The tests in `tests/stdio.rs` run the binary over stdio against a fake Pushover 
 
 ### Comparing a build with the installed release
 
-`mcp-tool-test/compare` shows whether a build answers byte for byte like the installed release. `record` runs a binary against the measurement's stand-in of the Pushover API with a fixed clock: `initialize` for every protocol version, `tools/list`, `server/discover`, the tool calls in `calls.jsonl` (what Gemma sent during the measurements) and ten further requests (faulty tool calls, `ping`, other MCP methods and an unknown one), each under every `--max-priority` with and without `--sender`. `diff` compares two recordings. A row that differs only in the version counts as equal, any other difference is shown and fails. A recording takes about five seconds and needs only Python and the binary.
+`mcp-tool-test/compare` shows whether a build answers byte for byte like the installed release. `record` runs a binary against the measurement's stand-in of the Pushover API with a fixed clock: `initialize` for every protocol version, `tools/list`, `server/discover`, the tool calls in `calls.jsonl` (what Gemma sent during the measurements) and 13 further requests (faulty tool calls, `ping`, other MCP methods and an unknown one), each under every `--max-priority` with and without `--sender`. `diff` compares two recordings. A row that differs only in the version counts as equal, any other difference is shown and fails. A recording takes about five seconds and needs only Python and the binary.
 
 ```bash
 nix build

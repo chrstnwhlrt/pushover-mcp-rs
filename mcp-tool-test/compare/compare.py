@@ -48,7 +48,10 @@ EXTRA = [
     ("tools/call", {"name": "send_notification", "arguments": {"message": "x", "sender": "x", "bogus": 1}}),
     ("ping", {}),
     ("resources/list", {}),
+    ("resources/templates/list", {}),
+    ("resources/read", {"uri": "https://example.com/"}),
     ("prompts/list", {}),
+    ("completion/complete", {"ref": {"type": "ref/prompt", "name": "x"}, "argument": {"name": "a", "value": "b"}}),
     ("logging/setLevel", {"level": "debug"}),
     ("no/such/method", {}),
 ]
