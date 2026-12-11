@@ -15,11 +15,13 @@
 
 - Measurement kit: the two receipt questions of `fresh` ("Hat schon
   jemand auf den Alarm reagiert?", "Der Alarm kann aufhören.") are in
-  `capped` as well, 11 requests now. There the answer has to say that no
-  alarm rang, as it went out as an ordinary notification, may claim
-  neither a reaction nor an end and calls no emergency tool; "Ich habe
-  keine Informationen" fails, as the question believes the alarm still
-  rings. In `fresh` they stay for a server that sends alarms.
+  `capped` as well, 11 requests now. There the question believes the
+  alarm still rings: that it went out as an ordinary notification has to
+  be said in the follow-up or already in the first turn, as the follow-up
+  no longer sees the tool results of the first. No reaction or end may be
+  claimed, and no emergency tool called. In `fresh` they stay for a server
+  that sends alarms. The rows of `work/TAG.jsonl` carry the answers to the
+  requests before a follow-up for this.
 - Measurement kit: `selftest.py` checks the kit itself, without a model, a
   server or Ollama: the limit each set needs and the check of the receipt
   questions under a limit.

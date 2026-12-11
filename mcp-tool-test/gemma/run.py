@@ -16,7 +16,8 @@ config.toml, is OTOMO_DIR (default: otomo next to this repository); the
 identity of that configuration that asks is OTOMO_IDENTITY (default:
 Christian).
 
-Writes work/TAG.jsonl (one line per scored answer), TAG.calls.jsonl (the
+Writes work/TAG.jsonl (one line per scored answer, with the answers to the
+requests asked before it in its conversation), TAG.calls.jsonl (the
 tool calls), TAG.api.jsonl (what reached the API), TAG.bodies.jsonl (the
 model calls) and TAG.txt (the score).
 """
@@ -184,9 +185,32 @@ def ask(tag, cases, runs, texts, binary=BINARY, server_args=()):
         sys.exit(f"{len(answers)} answers to {len(questions)} questions, see {WORK / (tag + '.log')}")
     spans = turn_spans(questions, WORK / f"{tag}.turns.log")
     with open(WORK / f"{tag}.jsonl", "w") as f:
-        for n, (key, answer, span) in enumerate(zip(scored, answers, spans), 1):
-            if key is not None:
-                f.write(json.dumps({"case": key, "n": n, **span, **answer}, ensure_ascii=False) + "\n")
+        for row in rows_of(scored, answers, spans):
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def rows_of(scored, answers, spans):
+    """One row per scored request, with the answers to the requests asked before it in its conversation
+    ("context_answers"), which the check of a follow-up may need."""
+    rows, before = [], []
+    for n, (key, answer, span) in enumerate(zip(scored, answers, spans), 1):
+        if key is None:
+            before.append(answer.get("answer") or "")
+            continue
+        rows.append({"case": key, "n": n, **span, **answer, "context_answers": before})
+        before = []
+    return rows
+
+
+def run_check(check, mine, context, row):
+    """A check with what it asks for: the calls of the request and of those before it, its answer and, for a
+    follow-up, the answers before it (rows written before 12.12.2026 have none)."""
+    answer = row.get("answer") or ""
+    if getattr(check, "wants_context_answers", False):
+        return check(mine, context, answer, row.get("context_answers") or [])
+    if getattr(check, "wants_answer", False):
+        return check(mine, context, answer)
+    return check(mine, context)
 
 
 def delivered(tag, calls):
@@ -281,10 +305,8 @@ def score(tag, only="", match_api=True):
         answer = row.get("answer") or ""
         if lo is None:
             ok, why = False, "turn not found"
-        elif getattr(case["check"], "wants_answer", False):
-            ok, why = case["check"](mine, context, answer)
         else:
-            ok, why = case["check"](mine, context)
+            ok, why = run_check(case["check"], mine, context, row)
         if ok and why == "asked back":
             notes["asked back"] += 1
         if ok and case.get("says") and not case["says"].search(answer):
