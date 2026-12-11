@@ -45,6 +45,7 @@ EXTRA = [
     ("tools/call", {"name": "send_notification", "arguments": {}}),
     ("tools/call", {"name": "send_notification", "arguments": {"message": 5, "sender": "x"}}),
     ("tools/call", {"name": "send_notification", "arguments": {"message": "x", "sender": "x", "priority": 7}}),
+    ("tools/call", {"name": "send_notification", "arguments": {"message": "x", "sender": "x", "priority": 1}}),
     ("tools/call", {"name": "send_notification", "arguments": {"message": "x", "sender": "x", "bogus": 1}}),
     ("ping", {}),
     ("resources/list", {}),

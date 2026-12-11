@@ -11,7 +11,8 @@ When a long task is done or something needs your decision, the assistant sends a
 - **Sender in the title** - `send_notification` needs `message` and `sender`; the sender starts the title, so you see which session or project a notification comes from. `--sender NAME` sets it for a client with a single identity, such as a voice assistant
 - **Priorities** - `silent`, `low`, `normal`, `high` and `emergency`; emergency notifications repeat until acknowledged and can be checked and canceled, the latest one without its receipt, others by receipt or by tag
 - **Loud only when allowed** - `high` rings through quiet hours and `emergency` repeats until acknowledged, so a client sends them only with `--max-priority high` or `--max-priority emergency`. A louder request goes out with the loudest priority allowed, and the result tells the model to say so
-- **Checked names** - device and sound names are checked against the account, display names like "Küchengong" included; the API itself would send to all devices or drop the sound without a word
+- **Checked names** - device and sound names are checked against the account, in any case as long as only one name fits; the API itself would send to all devices or drop the sound without a word. For a sound's display name like "Küchengong" the error names the sound it belongs to
+- **Strict input** - a tool takes the forms its schema names and nothing else: a parameter the schema does not name is refused with the ones the tool takes, where it would otherwise be ignored (a `devices` for `device` would reach every device)
 - **Image attachments** - JPEG, PNG, GIF or WebP up to 5 MB from a local file
 - **Formatting** - HTML or monospace text, a supplementary URL, a time to live and a custom message time
 - **Sounds** - the built-in sounds and the custom sounds of your account (`list_sounds`)
@@ -120,9 +121,9 @@ A failure is a tool result with `isError: true` and a message for the model: inv
 | `message` | **Yes** | The text, at most 1024 characters |
 | `sender` | **Yes** (not with `--sender`) | Who sends: the model's own name, with the session or project it works in, e.g. `Claude (shop backend)`. At most 64 characters. Starts the title |
 | `title` | No | Comes after the sender: `Claude (pushover mcp): Build finished`. Sender and title together at most 250 characters. Without a title, the sender alone is the title |
-| `priority` | No | `silent`, `low`, `normal` (default), `high` or `emergency`; Pushover's numbers -2 to 2 work as well. Above `--max-priority` (default `normal`) the notification goes out with that priority and a `note` |
-| `sound` | No | A built-in sound (`pushover`, `bike`, `bugle`, `cashregister`, `classical`, `cosmic`, `falling`, `gamelan`, `incoming`, `intermission`, `magic`, `mechanical`, `pianobar`, `siren`, `spacealarm`, `tugboat`, `alien`, `climb`, `persistent`, `echo`, `updown`, `vibrate`, `none`) or a custom sound of the account; default is the user's sound. The name is checked against the account's sounds, a display name like "Küchengong" becomes its name |
-| `device` | No | Device name, or several joined with commas; default is all devices (or `default_device`). The names are checked against the account's devices, without regard to case |
+| `priority` | No | `silent`, `low`, `normal` (default), `high` or `emergency`, in any case. Pushover's numbers -2 to 2 are refused, as a model may mean the top level by 1. Above `--max-priority` (default `normal`) the notification goes out with that priority and a `note` |
+| `sound` | No | A built-in sound (`pushover`, `bike`, `bugle`, `cashregister`, `classical`, `cosmic`, `falling`, `gamelan`, `incoming`, `intermission`, `magic`, `mechanical`, `pianobar`, `siren`, `spacealarm`, `tugboat`, `alien`, `climb`, `persistent`, `echo`, `updown`, `vibrate`, `none`) or a custom sound of the account; default is the user's sound. The name is checked against the account's sounds, in any case as long as only one sound fits. A display name like "Küchengong" is refused, and the error names the sound it belongs to |
+| `device` | No | Device name, or several joined with commas; default is all devices (or `default_device`). The names are checked against the account's devices, in any case as long as only one device fits |
 | `url` | No | Supplementary URL, at most 512 characters |
 | `url_title` | No | Link text for `url`, at most 100 characters |
 | `html` | No | Render as HTML: `<b>`, `<i>`, `<u>`, `<font color="#rrggbb">`, `<a href="...">`. Not with `monospace` |
@@ -431,7 +432,7 @@ The tests in `tests/stdio.rs` run the binary over stdio against a fake Pushover 
 
 ### Comparing a build with the installed release
 
-`mcp-tool-test/compare` shows whether a build answers byte for byte like the installed release. `record` runs a binary against the measurement's stand-in of the Pushover API with a fixed clock: `initialize` for every protocol version, `tools/list`, `server/discover`, the tool calls in `calls.jsonl` (what Gemma sent during the measurements) and 13 further requests (faulty tool calls, `ping`, other MCP methods and an unknown one), each under every `--max-priority` with and without `--sender`. `diff` compares two recordings. A row that differs only in the version counts as equal, any other difference is shown and fails. A recording takes about five seconds and needs only Python and the binary.
+`mcp-tool-test/compare` shows whether a build answers byte for byte like the installed release. `record` runs a binary against the measurement's stand-in of the Pushover API with a fixed clock: `initialize` for every protocol version, `tools/list`, `server/discover`, the tool calls in `calls.jsonl` (what Gemma sent during the measurements) and 14 further requests (faulty tool calls, `ping`, other MCP methods and an unknown one), each under every `--max-priority` with and without `--sender`. `diff` compares two recordings. A row that differs only in the version counts as equal, any other difference is shown and fails. A recording takes about five seconds and needs only Python and the binary.
 
 ```bash
 nix build
@@ -507,14 +508,21 @@ mcp-tool-test/
 
 - The key has exactly 64 hexadecimal characters (0-9, a-f), as `openssl rand -hex 32` prints it. Without the line in the config file, notifications go out without end-to-end encryption
 
+### "Unknown parameter"
+
+- The tool's schema has no parameter of that name; the message lists the ones it takes. With `--sender` there is no `sender`, below `--max-priority emergency` no `tags`
+
 ### "Invalid device name" or "Unknown device"
 
 - Device names have 1 to 25 letters, digits, `_` or `-`; `list_devices` shows them
 - "Unknown device" lists the account's devices; the model sends again with the right one or without `device`
+- "Device ... fits the user's devices ..., which differ only in case": two devices differ only in case, so the name has to be spelled as `list_devices` gives it
 
 ### "Unknown sound"
 
 - The message lists the account's sounds with their display names; the model sends again with the right name
+- For a display name, such as "Küchengong", the message names the sound it belongs to (`kuechengong`); the parameter takes the name
+- "Sound ... fits the sounds ..., which differ only in case": the name has to be spelled as `list_sounds` gives it
 
 ### "The attachment ... is not a JPEG, PNG, GIF or WebP image"
 

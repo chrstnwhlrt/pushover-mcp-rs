@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Tool calls take the forms their schemas name and nothing else, after the
+  rules of 10.12.2026 for the MCP servers measured against Gemma: the
+  interface stays strict, as larger models read it, and an error message
+  may explain what went wrong but never mislead.
+  - A parameter the tool's schema does not name is refused, with the
+    parameters the tool takes. It used to be ignored, so `devices` for
+    `device` reached every device. This holds for `sender` under
+    `--sender` and for `tags` below `--max-priority emergency` as well,
+    which the schema leaves out there.
+  - `priority` takes its names alone, in any case. Pushover's numbers -2
+    to 2 get the message for any other value, as a model may mean the top
+    level by 1. `--max-priority` still takes them.
+  - `sound` takes the sound's name alone. A display name such as
+    "Küchengong" used to become its name; now nothing is sent, and the
+    error names the sound it belongs to, or the sounds if several share it.
+  - A device or sound name in another case is taken only when it fits one
+    name alone. When two names differ only in case, the order of the
+    account's list no longer decides: the call is refused with both named.
+- "Unknown device" names every unknown device of a call, and for several
+  devices asks for "the ones the user means": "the one" invited to drop
+  the others. An account without active devices or without sounds gets a
+  message that says so instead of an empty list. The texts for one unknown
+  device and for an unknown sound stay as measured.
+- `mcp-tool-test/compare` sends `priority` 1 among its further requests,
+  14 now.
+
+### Fixed
+
+- Measurement kit: otomo replaced a server's `confirm` with permission
+  rules, and its configuration no longer took the copy `run.py` made. The
+  copy now allows the Pushover tools with a rule in `[mcp]`.
+- Measurement kit: the check against made-up reasons failed an answer
+  that names quiet hours as a condition or a question ("wenn die
+  Ruhezeiten aktiv sind"); stated as the reason, it still fails.
+
 ## 2.1.1 (2026-11-19)
 
 ### Added

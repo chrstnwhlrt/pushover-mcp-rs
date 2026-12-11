@@ -1057,10 +1057,9 @@ fn a_fixed_sender_takes_the_parameter_away_from_the_model() {
     );
 
     server.call_ok("send_notification", &json!({"message": "Backup fertig"}));
-    // A sender from the model does not replace the fixed one.
     server.call_ok(
         "send_notification",
-        &json!({"message": "x", "title": "Backup", "sender": "Ulrike"}),
+        &json!({"message": "x", "title": "Backup"}),
     );
     let titles: Vec<String> = api
         .requests()
@@ -1068,6 +1067,67 @@ fn a_fixed_sender_takes_the_parameter_away_from_the_model() {
         .map(|request| field(&request.fields(), "title").unwrap().to_owned())
         .collect();
     assert_eq!(titles, ["Otomo", "Otomo: Backup"]);
+}
+
+/// A parameter the tool's schema does not name is refused with the ones it
+/// takes. Ignored, "devices" for "device" would reach every device.
+#[test]
+fn parameters_the_schema_does_not_name_are_refused() {
+    let dir = TempDir::new().unwrap();
+    let api = FakeApi::start();
+    let mut server = Server::ready(&config(&dir), &api);
+    let error = server.call_err(
+        "send_notification",
+        &json!({"sender": SENDER, "message": "x", "devices": "iphone"}),
+    );
+    assert_eq!(
+        error,
+        "Unknown parameter 'devices'. send_notification takes these parameters: attachment_path, \
+         device, expire, html, message, monospace, priority, retry, sender, sound, tags, \
+         timestamp, title, ttl, url, url_title."
+    );
+    let error = server.call_err(
+        "send_notification",
+        &json!({"to": "me", "sender": SENDER, "message": "x", "Priority": "high"}),
+    );
+    assert!(
+        error.starts_with(
+            "Unknown parameters 'Priority', 'to'. send_notification takes these parameters: \
+             attachment_path,"
+        ),
+        "{error}"
+    );
+    let error = server.call_err("check_emergency_receipt", &json!({"receipt_id": RECEIPT}));
+    assert_eq!(
+        error,
+        "Unknown parameter 'receipt_id'. check_emergency_receipt takes the parameter receipt."
+    );
+    let error = server.call_err("list_sounds", &json!({"filter": "gong"}));
+    assert_eq!(
+        error,
+        "Unknown parameter 'filter'. list_sounds takes no parameters."
+    );
+    assert!(api.requests().is_empty(), "{:?}", api.requests());
+
+    // What the schema leaves out under --sender and below --max-priority
+    // emergency is no parameter there.
+    let mut server = Server::start_with_args(&config(&dir), &api.url, &["--sender", "Otomo"]);
+    server.initialize("2025-11-25");
+    for (name, arguments) in [
+        ("sender", json!({"message": "x", "sender": "Ulrike"})),
+        ("tags", json!({"message": "x", "tags": ["server"]})),
+    ] {
+        let error = server.call_err("send_notification", &arguments);
+        assert_eq!(
+            error,
+            format!(
+                "Unknown parameter '{name}'. send_notification takes these parameters: \
+                 attachment_path, device, expire, html, message, monospace, priority, retry, \
+                 sound, timestamp, title, ttl, url, url_title."
+            )
+        );
+    }
+    assert!(api.requests().is_empty(), "{:?}", api.requests());
 }
 
 #[test]
@@ -1088,10 +1148,10 @@ fn devices_and_sounds_are_checked_against_the_account() {
     let api = FakeApi::start();
     let mut server = Server::ready(&config(&dir), &api);
 
-    // Names match without regard to case, sounds also by their display name.
+    // Names match without regard to case.
     server.call_ok(
         "send_notification",
-        &json!({"sender": SENDER, "message": "a", "device": "IPHONE", "sound": "My Bell"}),
+        &json!({"sender": SENDER, "message": "a", "device": "IPHONE", "sound": "MY_BELL"}),
     );
     let fields = api.requests().pop().unwrap().fields();
     assert_eq!(field(&fields, "device"), Some("iphone"));
@@ -1119,6 +1179,17 @@ fn devices_and_sounds_are_checked_against_the_account() {
          (default)), siren (Siren). Send again with the name that fits what the user asked for, \
          or omit sound for the user's default."
     );
+    // A description is no name, the model gets the name instead.
+    let error = server.call_err(
+        "send_notification",
+        &json!({"sender": SENDER, "message": "d", "sound": "My Bell"}),
+    );
+    assert_eq!(
+        error,
+        "Unknown sound 'My Bell'. That is the description of the sound my_bell (My Bell); the \
+         sound parameter takes its name: send again with my_bell if that is the sound the user \
+         asked for."
+    );
 
     // Each list is fetched once, and again for a name it lacks.
     let paths: Vec<String> = api
@@ -1133,6 +1204,7 @@ fn devices_and_sounds_are_checked_against_the_account() {
             "/1/users/validate.json",
             "/1/messages.json",
             "/1/users/validate.json",
+            "/1/sounds.json",
             "/1/sounds.json",
         ]
     );
@@ -1152,24 +1224,32 @@ fn devices_and_sounds_are_checked_against_the_account() {
     assert_eq!(paths, ["/1/users/validate.json"]);
 }
 
+/// The schema lists the names; Pushover's numbers are refused, as "1" may as
+/// well mean the top level.
 #[test]
-fn priority_takes_pushover_numbers() {
+fn priority_takes_its_names_only() {
     let dir = TempDir::new().unwrap();
     let api = FakeApi::start();
     let mut server = Server::ready(&config(&dir), &api);
-    for (priority, sent) in [
-        (json!(1), "1"),
-        (json!(-2), "-2"),
-        (json!("High"), "1"),
-        (json!("-1"), "-1"),
-    ] {
-        server.call_ok(
+    for priority in [json!(1), json!(-2), json!(0), json!("-1"), json!("2")] {
+        let error = server.call_err(
             "send_notification",
             &json!({"sender": SENDER, "message": "x", "priority": priority}),
         );
-        let fields = api.requests().pop().unwrap().fields();
-        assert_eq!(field(&fields, "priority"), Some(sent), "{priority}");
+        assert!(
+            error.contains("priority must be one of silent, low, normal, high, emergency"),
+            "{priority}: {error}"
+        );
     }
+    assert!(api.requests().is_empty(), "{:?}", api.requests());
+
+    // The case of a name does not matter.
+    server.call_ok(
+        "send_notification",
+        &json!({"sender": SENDER, "message": "x", "priority": "High"}),
+    );
+    let fields = api.requests().pop().unwrap().fields();
+    assert_eq!(field(&fields, "priority"), Some("1"));
 }
 
 /// Loud priorities need `--max-priority`: without it a louder request goes out
@@ -1224,8 +1304,8 @@ fn loud_priorities_need_to_be_allowed() {
 
     let result = server.call_ok(
         "send_notification",
-        &json!({"sender": SENDER, "message": "Server down", "priority": 2, "retry": 30,
-                "expire": 600, "tags": ["server"]}),
+        &json!({"sender": SENDER, "message": "Server down", "priority": "emergency",
+                "retry": 30, "expire": 600}),
     );
     assert!(result.get("receipt").is_none(), "{result}");
     assert!(
@@ -1236,7 +1316,7 @@ fn loud_priorities_need_to_be_allowed() {
     );
     let fields = api.requests().pop().unwrap().fields();
     assert_eq!(field(&fields, "priority"), Some("0"));
-    for dropped in ["retry", "expire", "tags"] {
+    for dropped in ["retry", "expire"] {
         assert_eq!(field(&fields, dropped), None, "{dropped}");
     }
 

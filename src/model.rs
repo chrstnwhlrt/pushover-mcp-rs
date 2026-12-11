@@ -75,29 +75,38 @@ impl Priority {
         }
     }
 
-    /// The priority with this name or API value.
-    pub fn parse(text: &str) -> Option<Self> {
+    /// The priority with this name, in any case.
+    fn from_name(text: &str) -> Option<Self> {
         match text.trim().to_ascii_lowercase().as_str() {
-            "silent" | "-2" => Some(Self::Silent),
-            "low" | "-1" => Some(Self::Low),
-            "normal" | "0" => Some(Self::Normal),
-            "high" | "1" => Some(Self::High),
-            "emergency" | "2" => Some(Self::Emergency),
+            "silent" => Some(Self::Silent),
+            "low" => Some(Self::Low),
+            "normal" => Some(Self::Normal),
+            "high" => Some(Self::High),
+            "emergency" => Some(Self::Emergency),
             _ => None,
         }
     }
+
+    /// The priority with this name or Pushover's number for it, as
+    /// `--max-priority` takes it.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::from_name(text).or_else(|| match text.trim() {
+            "-2" => Some(Self::Silent),
+            "-1" => Some(Self::Low),
+            "0" => Some(Self::Normal),
+            "1" => Some(Self::High),
+            "2" => Some(Self::Emergency),
+            _ => None,
+        })
+    }
 }
 
-/// Takes the names and, as models send them, Pushover's numbers -2 to 2.
+/// Takes the names the schema lists, in any case. Pushover's numbers are no
+/// form the schema names, and a model may mean the top level by "1".
 impl<'de> Deserialize<'de> for Priority {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(deserializer)?;
-        let parsed = match &value {
-            serde_json::Value::String(text) => Self::parse(text),
-            serde_json::Value::Number(number) => Self::parse(&number.to_string()),
-            _ => None,
-        };
-        parsed.ok_or_else(|| {
+        value.as_str().and_then(Self::from_name).ok_or_else(|| {
             serde::de::Error::custom("priority must be one of silent, low, normal, high, emergency")
         })
     }
@@ -453,24 +462,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn priorities_take_names_and_pushover_numbers() {
+    fn priorities_in_tool_calls_take_their_names_only() {
         for (json, expected) in [
             ("\"high\"", Priority::High),
             ("\" Emergency \"", Priority::Emergency),
-            ("-2", Priority::Silent),
-            ("0", Priority::Normal),
-            ("\"-1\"", Priority::Low),
+            ("\"SILENT\"", Priority::Silent),
         ] {
             let priority: Priority = serde_json::from_str(json).unwrap();
             assert_eq!(priority, expected, "{json}");
         }
-        for json in ["\"urgent\"", "3", "1.5", "true", "null"] {
+        // The schema names the names alone; "1" may as well mean the top level.
+        for json in [
+            "\"urgent\"",
+            "1",
+            "-2",
+            "0",
+            "\"-1\"",
+            "\"2\"",
+            "3",
+            "1.5",
+            "true",
+            "null",
+        ] {
             let error = serde_json::from_str::<Priority>(json).unwrap_err();
             assert_eq!(
                 error.to_string(),
                 "priority must be one of silent, low, normal, high, emergency",
                 "{json}"
             );
+        }
+    }
+
+    #[test]
+    fn the_command_line_takes_names_and_pushover_numbers() {
+        for (text, expected) in [
+            ("emergency", Priority::Emergency),
+            (" High ", Priority::High),
+            ("-2", Priority::Silent),
+            ("-1", Priority::Low),
+            ("0", Priority::Normal),
+            ("1", Priority::High),
+            (" 2 ", Priority::Emergency),
+        ] {
+            assert_eq!(Priority::parse(text), Some(expected), "{text}");
+        }
+        for text in ["urgent", "3", "-3", "+1", "01", ""] {
+            assert_eq!(Priority::parse(text), None, "{text}");
         }
     }
 

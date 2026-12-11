@@ -14,8 +14,8 @@ use rmcp::{
     ErrorData, Json, RoleServer, ServerHandler,
     handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
     model::{
-        CallToolRequestParams, CallToolResponse, Implementation, JsonObject, ProtocolVersion,
-        ServerCapabilities, ServerConfig,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        JsonObject, ProtocolVersion, ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -408,6 +408,34 @@ impl PushoverServer {
             .clone()
     }
 
+    /// The error for arguments the tool's schema does not name, the schema
+    /// as the model sees it: without what `--sender` and `--max-priority`
+    /// take away. Unknown tools are left to the router.
+    fn unknown_parameters(&self, request: &CallToolRequestParams) -> Option<String> {
+        let route = self.tool_router.map.get(request.name.as_ref())?;
+        let empty = JsonObject::new();
+        let properties = route
+            .attr
+            .input_schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+            .unwrap_or(&empty);
+        let mut unknown: Vec<&str> = request
+            .arguments
+            .iter()
+            .flat_map(JsonObject::keys)
+            .filter(|name| !properties.contains_key(*name))
+            .map(String::as_str)
+            .collect();
+        if unknown.is_empty() {
+            return None;
+        }
+        unknown.sort_unstable();
+        let mut known: Vec<&str> = properties.keys().map(String::as_str).collect();
+        known.sort_unstable();
+        Some(unknown_parameters(&request.name, &unknown, &known))
+    }
+
     /// The devices the call names, each spelled as the account spells it.
     ///
     /// The API sends a notification for an unknown device to all devices, so
@@ -434,7 +462,6 @@ impl PushoverServer {
                     return Ok(names.join(","));
                 }
                 match_devices(names, &account.devices)
-                    .map_err(|unknown| unknown_device(&unknown, &account.devices))
             };
             match outcome {
                 Ok(devices) => return Ok(devices.join(",")),
@@ -447,8 +474,10 @@ impl PushoverServer {
         }
     }
 
-    /// The sound's name, also for its display name. The API drops an unknown
+    /// The sound's name as the account spells it. The API drops an unknown
     /// sound without an error, so the model learns of a wrong one only here.
+    /// The list is fetched once and again when a name is missing, in case the
+    /// user added the sound since.
     async fn checked_sound(&self, token: &str, sound: &str) -> Result<String, String> {
         let mut list = self.sounds.lock().await;
         let mut fetched = false;
@@ -459,9 +488,7 @@ impl PushoverServer {
         loop {
             let outcome = {
                 let sounds = list.as_ref().expect("fetched above");
-                match_sound(sound, sounds)
-                    .map(str::to_owned)
-                    .ok_or_else(|| unknown_sound(sound, sounds))
+                match_sound(sound, sounds).map(str::to_owned)
             };
             match outcome {
                 Ok(name) => return Ok(name),
@@ -481,12 +508,16 @@ impl PushoverServer {
 #[allow(clippy::unused_async_trait_impl)]
 impl ServerHandler for PushoverServer {
     /// Routes a tool call; with `--sender`, `send_notification` gets the
-    /// fixed sender, which its schema no longer shows.
+    /// fixed sender, which its schema no longer shows. Arguments the schema
+    /// does not name are refused: ignored, they would go unnoticed.
     async fn call_tool(
         &self,
         mut request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        if let Some(error) = self.unknown_parameters(&request) {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(error)]).into());
+        }
         if let Some(sender) = &self.fixed_sender
             && request.name == "send_notification"
         {
@@ -732,59 +763,178 @@ fn device_names(devices: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-/// Each requested device as the account spells it, matched without regard to
-/// case; the first unknown name otherwise.
-fn match_devices(requested: &[String], devices: &[String]) -> Result<Vec<String>, String> {
-    requested
-        .iter()
-        .map(|name| {
-            devices
-                .iter()
-                .find(|device| *device == name)
-                .or_else(|| {
-                    devices
-                        .iter()
-                        .find(|device| device.eq_ignore_ascii_case(name))
-                })
-                .cloned()
-                .ok_or_else(|| name.clone())
-        })
-        .collect()
+/// How a name from the call fits the account's names.
+#[derive(Debug, PartialEq, Eq)]
+enum Fit<'a> {
+    /// The account's spelling of it
+    Name(&'a str),
+    /// Names that differ from it, and from each other, only in case
+    Ambiguous(Vec<&'a str>),
+    Unknown,
 }
 
-fn unknown_device(name: &str, devices: &[String]) -> String {
+/// The account's name for `requested`: the same name, or else the only one
+/// that differs from it in case alone.
+fn fit<'a>(requested: &str, names: &[&'a str]) -> Fit<'a> {
+    if let Some(name) = names.iter().copied().find(|name| *name == requested) {
+        return Fit::Name(name);
+    }
+    let wanted = requested.to_lowercase();
+    let similar: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| name.to_lowercase() == wanted)
+        .collect();
+    match similar.len() {
+        0 => Fit::Unknown,
+        1 => Fit::Name(similar[0]),
+        _ => Fit::Ambiguous(similar),
+    }
+}
+
+/// Each device the call names as the account spells it; otherwise an error
+/// that names every unknown device, or else the first ambiguous one.
+fn match_devices(requested: &[String], devices: &[String]) -> Result<Vec<String>, String> {
+    let names: Vec<&str> = devices.iter().map(String::as_str).collect();
+    let mut matched = Vec::with_capacity(requested.len());
+    let mut unknown: Vec<&str> = Vec::new();
+    let mut ambiguous = None;
+    for name in requested {
+        match fit(name, &names) {
+            Fit::Name(device) => matched.push(device.to_owned()),
+            Fit::Ambiguous(devices) => {
+                ambiguous.get_or_insert((name, devices));
+            }
+            Fit::Unknown => {
+                if !unknown.contains(&name.as_str()) {
+                    unknown.push(name);
+                }
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(unknown_devices(&unknown, requested.len(), &names));
+    }
+    if let Some((name, devices)) = ambiguous {
+        return Err(format!(
+            "Device '{name}' fits the user's devices {}, which differ only in case: send again \
+             with the one the user means, spelled as list_devices gives it.",
+            and_list(&devices)
+        ));
+    }
+    Ok(matched)
+}
+
+/// For one device asked for, the text measured with Gemma 4 E4B in otomo;
+/// for several, "the one" would invite to drop the others.
+fn unknown_devices(unknown: &[&str], requested: usize, devices: &[&str]) -> String {
+    let noun = if unknown.len() == 1 {
+        "device"
+    } else {
+        "devices"
+    };
+    let named = quoted(unknown);
+    if devices.is_empty() {
+        return format!("Unknown {noun} {named}. Pushover lists no active device for the user.");
+    }
+    let (ones, by_name) = if requested == 1 {
+        ("one", "it by its name")
+    } else {
+        ("ones", "them by their names")
+    };
     format!(
-        "Unknown device '{name}'. The user's devices are {}: send again with the one the user \
-         means (a phone, a laptop: tell it by its name), or omit device to reach all of them.",
+        "Unknown {noun} {named}. The user's devices are {}: send again with the {ones} the user \
+         means (a phone, a laptop: tell {by_name}), or omit device to reach all of them.",
         devices.join(", ")
     )
 }
 
-/// The name of the sound the user means: its name, or a sound whose name or
-/// display name matches without regard to case ("Küchengong" for kuechengong).
-fn match_sound<'a>(requested: &str, sounds: &'a [SoundInfo]) -> Option<&'a str> {
-    let wanted = requested.to_lowercase();
-    sounds
-        .iter()
-        .find(|sound| sound.name == requested)
-        .or_else(|| {
-            sounds.iter().find(|sound| {
-                sound.name.to_lowercase() == wanted || sound.description.to_lowercase() == wanted
-            })
-        })
-        .map(|sound| sound.name.as_str())
+/// The name of the sound the call names, as the account spells it; an error
+/// otherwise. The schema names the sound's name alone, not its description.
+fn match_sound<'a>(requested: &str, sounds: &'a [SoundInfo]) -> Result<&'a str, String> {
+    let names: Vec<&str> = sounds.iter().map(|sound| sound.name.as_str()).collect();
+    match fit(requested, &names) {
+        Fit::Name(name) => Ok(name),
+        Fit::Ambiguous(names) => Err(format!(
+            "Sound '{requested}' fits the sounds {}, which differ only in case: send again with \
+             the one the user means, spelled as list_sounds gives it.",
+            and_list(&names)
+        )),
+        Fit::Unknown => Err(unknown_sound(requested, sounds)),
+    }
 }
 
+/// When the name is the description of sounds, it names them; otherwise the
+/// text measured with Gemma 4 E4B in otomo.
 fn unknown_sound(name: &str, sounds: &[SoundInfo]) -> String {
-    let named: Vec<String> = sounds
+    if sounds.is_empty() {
+        return format!(
+            "Unknown sound '{name}'. Pushover lists no sounds for the account: omit sound for the \
+             user's default."
+        );
+    }
+    let shown = |sound: &SoundInfo| format!("{} ({})", sound.name, sound.description);
+    let wanted = name.to_lowercase();
+    let described: Vec<&SoundInfo> = sounds
         .iter()
-        .map(|sound| format!("{} ({})", sound.name, sound.description))
+        .filter(|sound| sound.description.to_lowercase() == wanted)
         .collect();
-    format!(
-        "Unknown sound '{name}'. The sounds are {}. Send again with the name that fits what the \
-         user asked for, or omit sound for the user's default.",
-        named.join(", ")
-    )
+    match described.as_slice() {
+        [] => {
+            let named: Vec<String> = sounds.iter().map(shown).collect();
+            format!(
+                "Unknown sound '{name}'. The sounds are {}. Send again with the name that fits \
+                 what the user asked for, or omit sound for the user's default.",
+                named.join(", ")
+            )
+        }
+        [sound] => format!(
+            "Unknown sound '{name}'. That is the description of the sound {}; the sound \
+             parameter takes its name: send again with {} if that is the sound the user asked \
+             for.",
+            shown(sound),
+            sound.name
+        ),
+        _ => {
+            let named: Vec<String> = described.iter().map(|sound| shown(sound)).collect();
+            let named: Vec<&str> = named.iter().map(String::as_str).collect();
+            format!(
+                "Unknown sound '{name}'. That is the description of the sounds {}; the sound \
+                 parameter takes their names: send again with the one the user means.",
+                and_list(&named)
+            )
+        }
+    }
+}
+
+/// Names in single quotes, joined with commas.
+fn quoted(names: &[&str]) -> String {
+    let quoted: Vec<String> = names.iter().map(|name| format!("'{name}'")).collect();
+    quoted.join(", ")
+}
+
+/// "a", "a and b", "a, b and c".
+fn and_list(names: &[&str]) -> String {
+    match names.split_last() {
+        None => String::new(),
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Names the unknown arguments and the parameters the tool takes.
+fn unknown_parameters(tool: &str, unknown: &[&str], known: &[&str]) -> String {
+    let noun = if unknown.len() == 1 {
+        "parameter"
+    } else {
+        "parameters"
+    };
+    let takes = match known {
+        [] => "takes no parameters".to_owned(),
+        [only] => format!("takes the parameter {only}"),
+        _ => format!("takes these parameters: {}", known.join(", ")),
+    };
+    format!("Unknown {noun} {}. {tool} {takes}.", quoted(unknown))
 }
 
 /// Joins tags with commas, the API's list separator; blank tags are dropped.
@@ -845,18 +995,26 @@ mod tests {
             .collect()
     }
 
+    fn sound_list(sounds: &[(&str, &str)]) -> Vec<SoundInfo> {
+        sounds
+            .iter()
+            .map(|(name, description)| SoundInfo {
+                name: (*name).to_owned(),
+                description: (*description).to_owned(),
+            })
+            .collect()
+    }
+
     fn sounds() -> Vec<SoundInfo> {
-        [
+        sound_list(&[
             ("bike", "Bike"),
             ("kuechengong", "Küchengong"),
             ("pushover", "Pushover (default)"),
-        ]
-        .into_iter()
-        .map(|(name, description)| SoundInfo {
-            name: name.to_owned(),
-            description: description.to_owned(),
-        })
-        .collect()
+        ])
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
     }
 
     #[test]
@@ -1148,36 +1306,145 @@ mod tests {
 
     #[test]
     fn devices_are_matched_to_the_accounts_spelling() {
-        let devices = ["pixel9".to_owned(), "thinkpad".to_owned()];
+        let devices = names(&["pixel9", "thinkpad"]);
         assert_eq!(
-            match_devices(&["Pixel9".to_owned(), "thinkpad".to_owned()], &devices),
-            Ok(vec!["pixel9".to_owned(), "thinkpad".to_owned()])
+            match_devices(&names(&["Pixel9", "thinkpad"]), &devices),
+            Ok(names(&["pixel9", "thinkpad"]))
+        );
+        // One device asked for: the text measured with Gemma.
+        assert_eq!(
+            match_devices(&names(&["Laptop"]), &devices),
+            Err(
+                "Unknown device 'Laptop'. The user's devices are pixel9, thinkpad: send again \
+                 with the one the user means (a phone, a laptop: tell it by its name), or omit \
+                 device to reach all of them."
+                    .to_owned()
+            )
+        );
+    }
+
+    /// "The one the user means" would invite to drop the other devices.
+    #[test]
+    fn several_devices_asked_for_get_every_unknown_one_named() {
+        let devices = names(&["pixel9", "thinkpad"]);
+        assert_eq!(
+            match_devices(&names(&["thinkpad", "Laptop"]), &devices),
+            Err(
+                "Unknown device 'Laptop'. The user's devices are pixel9, thinkpad: send again \
+                 with the ones the user means (a phone, a laptop: tell them by their names), or \
+                 omit device to reach all of them."
+                    .to_owned()
+            )
         );
         assert_eq!(
-            match_devices(&["thinkpad".to_owned(), "Laptop".to_owned()], &devices),
-            Err("Laptop".to_owned())
-        );
-        assert_eq!(
-            unknown_device("Laptop", &devices),
-            "Unknown device 'Laptop'. The user's devices are pixel9, thinkpad: send again with \
-             the one the user means (a phone, a laptop: tell it by its name), or omit device to \
-             reach all of them."
+            match_devices(&names(&["Laptop", "pixel9", "tablet"]), &devices),
+            Err(
+                "Unknown devices 'Laptop', 'tablet'. The user's devices are pixel9, thinkpad: \
+                 send again with the ones the user means (a phone, a laptop: tell them by their \
+                 names), or omit device to reach all of them."
+                    .to_owned()
+            )
         );
     }
 
     #[test]
-    fn sounds_are_matched_by_name_and_display_name() {
-        let sounds = sounds();
-        assert_eq!(match_sound("bike", &sounds), Some("bike"));
-        assert_eq!(match_sound("Bike", &sounds), Some("bike"));
-        assert_eq!(match_sound("küchengong", &sounds), Some("kuechengong"));
-        assert_eq!(match_sound("KÜCHENGONG", &sounds), Some("kuechengong"));
-        assert_eq!(match_sound("Fahrradklingel", &sounds), None);
+    fn a_name_that_fits_two_devices_but_for_case_is_refused() {
+        let devices = names(&["Pixel", "pixel", "thinkpad"]);
         assert_eq!(
-            unknown_sound("Fahrradklingel", &sounds),
-            "Unknown sound 'Fahrradklingel'. The sounds are bike (Bike), kuechengong \
-             (Küchengong), pushover (Pushover (default)). Send again with the name that fits \
-             what the user asked for, or omit sound for the user's default."
+            match_devices(&names(&["pixel"]), &devices),
+            Ok(names(&["pixel"]))
+        );
+        assert_eq!(
+            match_devices(&names(&["PIXEL"]), &devices),
+            Err(
+                "Device 'PIXEL' fits the user's devices Pixel and pixel, which differ only in \
+                 case: send again with the one the user means, spelled as list_devices gives it."
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn an_account_without_devices_is_named_as_such() {
+        assert_eq!(
+            match_devices(&names(&["iphone"]), &[]),
+            Err(
+                "Unknown device 'iphone'. Pushover lists no active device for the user.".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn sounds_are_matched_by_name() {
+        let sounds = sounds();
+        assert_eq!(match_sound("bike", &sounds), Ok("bike"));
+        assert_eq!(match_sound("Bike", &sounds), Ok("bike"));
+        assert_eq!(match_sound("KUECHENGONG", &sounds), Ok("kuechengong"));
+        assert_eq!(
+            match_sound("Fahrradklingel", &sounds),
+            Err(
+                "Unknown sound 'Fahrradklingel'. The sounds are bike (Bike), kuechengong \
+                 (Küchengong), pushover (Pushover (default)). Send again with the name that fits \
+                 what the user asked for, or omit sound for the user's default."
+                    .to_owned()
+            )
+        );
+    }
+
+    /// The schema names the sound's name alone; the description of one is
+    /// answered with the name it belongs to.
+    #[test]
+    fn a_description_gets_the_name_of_its_sound() {
+        let sounds = sounds();
+        for requested in ["Küchengong", "küchengong", "KÜCHENGONG"] {
+            assert_eq!(
+                match_sound(requested, &sounds),
+                Err(format!(
+                    "Unknown sound '{requested}'. That is the description of the sound \
+                     kuechengong (Küchengong); the sound parameter takes its name: send again \
+                     with kuechengong if that is the sound the user asked for."
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn a_description_of_two_sounds_names_both() {
+        let sounds = sound_list(&[("bike", "Bike"), ("gong_a", "Gong"), ("gong_b", "gong")]);
+        assert_eq!(
+            match_sound("Gong", &sounds),
+            Err(
+                "Unknown sound 'Gong'. That is the description of the sounds gong_a (Gong) and \
+                 gong_b (gong); the sound parameter takes their names: send again with the one \
+                 the user means."
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_name_that_fits_two_sounds_but_for_case_is_refused() {
+        let sounds = sound_list(&[("Gong", "Gong 1"), ("gong", "Gong 2")]);
+        assert_eq!(match_sound("gong", &sounds), Ok("gong"));
+        assert_eq!(
+            match_sound("GONG", &sounds),
+            Err(
+                "Sound 'GONG' fits the sounds Gong and gong, which differ only in case: send \
+                 again with the one the user means, spelled as list_sounds gives it."
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn an_empty_sound_list_is_named_as_such() {
+        assert_eq!(
+            match_sound("siren", &[]),
+            Err(
+                "Unknown sound 'siren'. Pushover lists no sounds for the account: omit sound \
+                 for the user's default."
+                    .to_owned()
+            )
         );
     }
 
