@@ -1130,6 +1130,60 @@ fn parameters_the_schema_does_not_name_are_refused() {
     assert!(api.requests().is_empty(), "{:?}", api.requests());
 }
 
+/// An empty sound, receipt or tag names nothing. Taken as unset, it would
+/// pick the user's default sound or the latest emergency notification.
+#[test]
+fn an_empty_sound_receipt_or_tag_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let api = FakeApi::start();
+    let mut server = Server::ready(&config(&dir), &api);
+    // The latest emergency notification, which an empty receipt must not reach.
+    server.call_ok(
+        "send_notification",
+        &json!({"sender": SENDER, "message": "Alarm", "priority": "emergency"}),
+    );
+    for (name, arguments, expected) in [
+        (
+            "send_notification",
+            json!({"sender": SENDER, "message": "x", "sound": " "}),
+            "Unknown sound ''. The sounds are my_bell (My Bell), pushover (Pushover (default)), \
+             siren (Siren). Send again with the name that fits what the user asked for, or omit \
+             sound for the user's default.",
+        ),
+        (
+            "check_emergency_receipt",
+            json!({"receipt": ""}),
+            "Invalid receipt \"\": use the receipt send_notification returned for an emergency \
+             notification",
+        ),
+        (
+            "cancel_emergency_notification",
+            json!({"receipt": " "}),
+            "Invalid receipt \"\": use the receipt send_notification returned for an emergency \
+             notification",
+        ),
+        (
+            "cancel_emergency_notification",
+            json!({"tag": ""}),
+            "Invalid tag \"\": tags must not be empty",
+        ),
+        (
+            "cancel_emergency_notification",
+            json!({"receipt": RECEIPT, "tag": " "}),
+            "Give either receipt or tag, not both",
+        ),
+    ] {
+        let error = server.call_err(name, &arguments);
+        assert_eq!(error, expected, "{name} {arguments}");
+    }
+    let paths: Vec<String> = api
+        .requests()
+        .iter()
+        .map(|request| request.path().to_owned())
+        .collect();
+    assert_eq!(paths, ["/1/messages.json", "/1/sounds.json"]);
+}
+
 #[test]
 fn an_empty_fixed_sender_stops_the_start() {
     let output = Command::new(env!("CARGO_BIN_EXE_pushover-mcp-rs"))

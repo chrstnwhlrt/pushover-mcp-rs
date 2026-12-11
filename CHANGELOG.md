@@ -4,10 +4,11 @@
 
 ### Changed
 
-- Tool calls take the forms their schemas name and nothing else, after the
-  rules of 10.12.2026 for the MCP servers measured against Gemma: the
-  interface stays strict, as larger models read it, and an error message
-  may explain what went wrong but never mislead.
+- Tool calls take only the forms their schemas name, apart from the case
+  of a name and spaces around it, after the rules of 10.12.2026 for the
+  MCP servers measured against Gemma: the interface stays strict, as
+  larger models read it, and an error message may explain what went wrong
+  but never mislead.
   - A parameter the tool's schema does not name is refused, with the
     parameters the tool takes. It used to be ignored, so `devices` for
     `device` reached every device. This holds for `sender` under
@@ -22,6 +23,10 @@
   - A device or sound name in another case is taken only when it fits one
     name alone. When two names differ only in case, the order of the
     account's list no longer decides: the call is refused with both named.
+  - An empty `sound`, `receipt` or `tag` names nothing and is refused.
+    Taken as unset, it picked the user's default sound or the latest
+    emergency notification, which `cancel_emergency_notification` then
+    canceled. An empty title, URL or device still means none.
 - "Unknown device" names every unknown device of a call, and for several
   devices asks for "the ones the user means": "the one" invited to drop
   the others. An account without active devices or without sounds gets a

@@ -296,7 +296,8 @@ impl PushoverServer {
         &self,
         Parameters(params): Parameters<CheckReceiptParams>,
     ) -> Result<Json<CheckReceiptResult>, String> {
-        let receipt = match trim_to_option(params.receipt) {
+        // An empty receipt names none: it is refused, not taken as unset.
+        let receipt = match params.receipt {
             Some(receipt) => check_receipt(&receipt)?.to_owned(),
             None => self.latest_receipt().ok_or_else(|| {
                 "No emergency notification was sent yet; give a receipt.".to_owned()
@@ -322,11 +323,14 @@ impl PushoverServer {
         &self,
         Parameters(params): Parameters<CancelEmergencyParams>,
     ) -> Result<Json<CancelEmergencyResult>, String> {
-        let target = match (trim_to_option(params.receipt), trim_to_option(params.tag)) {
+        // An empty receipt or tag names none: taken as unset, it would cancel
+        // the latest emergency notification.
+        let target = match (params.receipt, params.tag) {
             (Some(receipt), None) => CancelTarget::Receipt(check_receipt(&receipt)?.to_owned()),
             (None, Some(tag)) => {
-                check_tag(&tag)?;
-                CancelTarget::Tag(tag)
+                let tag = tag.trim();
+                check_tag(tag)?;
+                CancelTarget::Tag(tag.to_owned())
             }
             (None, None) => CancelTarget::Receipt(self.latest_receipt().ok_or_else(|| {
                 "No emergency notification was sent yet; give a receipt or a tag.".to_owned()
@@ -571,7 +575,8 @@ struct Notification {
 }
 
 /// Checks the parameters against the API's limits and turns them into form
-/// fields. Strings are trimmed; blank optional strings count as unset.
+/// fields. Strings are trimmed; a blank optional text counts as unset (no
+/// title, no URL, no device), but a blank sound is no sound's name.
 fn build_notification(
     params: SendNotificationParams,
     default_device: Option<String>,
@@ -668,7 +673,7 @@ fn build_notification(
     Ok(Notification {
         fields,
         devices,
-        sound: trim_to_option(sound),
+        sound: sound.map(|sound| sound.trim().to_owned()),
         attachment,
     })
 }
@@ -877,7 +882,7 @@ fn unknown_sound(name: &str, sounds: &[SoundInfo]) -> String {
     let wanted = name.to_lowercase();
     let described: Vec<&SoundInfo> = sounds
         .iter()
-        .filter(|sound| sound.description.to_lowercase() == wanted)
+        .filter(|sound| !wanted.is_empty() && sound.description.to_lowercase() == wanted)
         .collect();
     match described.as_slice() {
         [] => {
@@ -953,7 +958,9 @@ fn tag_list(tags: &[String]) -> Result<String, String> {
 /// A tag is a path segment when canceling, and the API separates tags with
 /// commas, so neither may appear in one.
 fn check_tag(tag: &str) -> Result<(), String> {
-    if tag.contains([',', '/']) || tag.chars().any(char::is_control) {
+    if tag.is_empty() {
+        Err("Invalid tag \"\": tags must not be empty".to_owned())
+    } else if tag.contains([',', '/']) || tag.chars().any(char::is_control) {
         Err(format!(
             "Invalid tag {tag:?}: tags must not contain commas, slashes or control characters"
         ))
@@ -1436,6 +1443,20 @@ mod tests {
         );
     }
 
+    /// An empty sound names no sound, even where a description is empty.
+    #[test]
+    fn an_empty_sound_is_no_description_either() {
+        let sounds = sound_list(&[("quiet", ""), ("siren", "Siren")]);
+        assert_eq!(
+            match_sound("", &sounds),
+            Err(
+                "Unknown sound ''. The sounds are quiet (), siren (Siren). Send again with the \
+                 name that fits what the user asked for, or omit sound for the user's default."
+                    .to_owned()
+            )
+        );
+    }
+
     #[test]
     fn an_empty_sound_list_is_named_as_such() {
         assert_eq!(
@@ -1461,6 +1482,10 @@ mod tests {
         for tag in ["a/b", "a,b", "a\nb"] {
             assert!(check_tag(tag).is_err(), "{tag:?}");
         }
+        assert_eq!(
+            check_tag(""),
+            Err("Invalid tag \"\": tags must not be empty".to_owned())
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ When a long task is done or something needs your decision, the assistant sends a
 - **Priorities** - `silent`, `low`, `normal`, `high` and `emergency`; emergency notifications repeat until acknowledged and can be checked and canceled, the latest one without its receipt, others by receipt or by tag
 - **Loud only when allowed** - `high` rings through quiet hours and `emergency` repeats until acknowledged, so a client sends them only with `--max-priority high` or `--max-priority emergency`. A louder request goes out with the loudest priority allowed, and the result tells the model to say so
 - **Checked names** - device and sound names are checked against the account, in any case as long as only one name fits; the API itself would send to all devices or drop the sound without a word. For a sound's display name like "Küchengong" the error names the sound it belongs to
-- **Strict input** - a tool takes the forms its schema names and nothing else: a parameter the schema does not name is refused with the ones the tool takes, where it would otherwise be ignored (a `devices` for `device` would reach every device)
+- **Strict input** - a tool takes only the forms its schema names, a name in any case: a parameter the schema does not name is refused with the ones the tool takes, where it would otherwise be ignored (a `devices` for `device` would reach every device), and an empty sound, receipt or tag is refused instead of picking the default sound or the latest emergency notification
 - **Image attachments** - JPEG, PNG, GIF or WebP up to 5 MB from a local file
 - **Formatting** - HTML or monospace text, a supplementary URL, a time to live and a custom message time
 - **Sounds** - the built-in sounds and the custom sounds of your account (`list_sounds`)
