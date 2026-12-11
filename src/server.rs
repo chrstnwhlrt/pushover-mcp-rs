@@ -39,13 +39,27 @@ use crate::{
 /// What the server tells the model about itself. Without `alarms` (the
 /// client may not send emergency priority) the sentence about the two
 /// emergency tools is left out, as they are; the sentence about the
-/// priorities stays, a louder request is lowered with a note.
-fn instructions(fixed_sender: bool, alarms: bool) -> String {
+/// priorities stays, a louder request is lowered with a note. With a default
+/// device the sentence about a notification without device names it.
+fn instructions(fixed_sender: bool, alarms: bool, default_device: Option<&str>) -> String {
     let needs = if fixed_sender {
         "message"
     } else {
         "message and sender"
     };
+    let without_device = default_device.map_or_else(
+        || {
+            "Without device a notification reaches all of the user's devices, the phone included."
+                .to_owned()
+        },
+        |default| {
+            format!(
+                "Without device a notification reaches {}; for all of the user's devices, name \
+                 each of them as list_devices gives them.",
+                default_reach(default)
+            )
+        },
+    );
     let receipts = if alarms {
         " check_emergency_receipt and cancel_emergency_notification act on the latest \
          emergency notification unless you give a receipt."
@@ -55,14 +69,42 @@ fn instructions(fixed_sender: bool, alarms: bool) -> String {
     format!(
         "Sends push notifications to the user's own phone and other devices through Pushover; \
          it reaches nobody else. send_notification needs only {needs}; leave out every other \
-         parameter the user does not ask for. Without device a notification reaches all of the \
-         user's devices, the phone included. Priority high is for something important or \
-         urgent; emergency only for an alarm the user wants repeated until acknowledged; low for \
-         no sound and no vibration; silent for no alert at all. For vibration alone use the sound \
-         vibrate. A sound the user names that is not among the built-in names of the sound \
-         parameter, such as a gong or a sound of their own, is one of the account's own: call \
-         list_sounds and take its name.{receipts} Pushover cannot schedule: every notification \
-         goes out at once."
+         parameter the user does not ask for. {without_device} Priority high is for something \
+         important or urgent; emergency only for an alarm the user wants repeated until \
+         acknowledged; low for no sound and no vibration; silent for no alert at all. For \
+         vibration alone use the sound vibrate. A sound the user names that is not among the \
+         built-in names of the sound parameter, such as a gong or a sound of their own, is one of \
+         the account's own: call list_sounds and take its name.{receipts} Pushover cannot \
+         schedule: every notification goes out at once."
+    )
+}
+
+/// Where a notification without device goes when the config names a default
+/// device: "only `pixel_8`, the default device the user set".
+fn default_reach(default: &str) -> String {
+    let names: Vec<&str> = default
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let noun = if names.len() == 1 {
+        "device"
+    } else {
+        "devices"
+    };
+    format!("only {}, the default {noun} the user set", and_list(&names))
+}
+
+/// The description of the device parameter with a default device. The one
+/// measured with Gemma 4 E4B in otomo says that leaving device out reaches
+/// all devices, which a default device makes untrue.
+fn device_description(default: &str) -> String {
+    format!(
+        "Device name as list_devices gives it (several joined with commas). Device names are the \
+         user's own, such as iphone15 or work-mbp, never a word like phone or laptop, nor a \
+         person: call list_devices first. Omit to reach {}; to reach all devices, name each of \
+         them.",
+        default_reach(default)
     )
 }
 
@@ -128,6 +170,9 @@ pub struct PushoverServer {
     fixed_sender: Option<Arc<str>>,
     /// The loudest priority this client may send, from `--max-priority`
     max_priority: Priority,
+    /// Where a notification without device goes, from the config file as it
+    /// was at the start: the texts name it
+    default_device: Option<Arc<str>>,
     instructions: Arc<str>,
     /// Receipt of the latest emergency notification this process sent
     latest: Arc<Mutex<Option<String>>>,
@@ -142,12 +187,16 @@ impl PushoverServer {
     /// `fixed_sender` (from `--sender`) is the sender of every notification;
     /// the model then does not see the parameter at all. `max_priority` (from
     /// `--max-priority`) is the loudest priority sent; below emergency, the
-    /// two emergency tools and the parameter `tags` are gone.
+    /// two emergency tools and the parameter `tags` are gone. `default_device`
+    /// (from the config file at the start) is where a notification without
+    /// device goes; the texts name it, so it stays as it is until the next
+    /// start.
     pub fn new(
         config_path: PathBuf,
         api: PushoverClient,
         fixed_sender: Option<String>,
         max_priority: Priority,
+        default_device: Option<String>,
     ) -> Self {
         let alarms = max_priority == Priority::Emergency;
         let mut tool_router = Self::tool_router();
@@ -170,6 +219,9 @@ impl PushoverServer {
                 // them). They fall away when the priority is lowered.
                 schema::hide_property(&mut input, "tags");
             }
+            if let Some(default) = &default_device {
+                schema::describe_property(&mut input, "device", &device_description(default));
+            }
             route.attr.input_schema = Arc::new(input);
             route.attr.description = Some(send_description(fixed_sender.is_some(), alarms).into());
         }
@@ -177,9 +229,11 @@ impl PushoverServer {
         Self {
             config_path: Arc::new(config_path),
             api: Arc::new(api),
-            instructions: instructions(fixed_sender.is_some(), alarms).into(),
+            instructions: instructions(fixed_sender.is_some(), alarms, default_device.as_deref())
+                .into(),
             fixed_sender: fixed_sender.map(Arc::from),
             max_priority,
+            default_device: default_device.map(Arc::from),
             latest: Arc::default(),
             devices: Arc::default(),
             sounds: Arc::default(),
@@ -217,7 +271,8 @@ impl PushoverServer {
             None
         };
         let config = self.config()?;
-        let notification = build_notification(params, config.default_device.clone())?;
+        let notification =
+            build_notification(params, self.default_device.as_deref().map(str::to_owned))?;
         let token = self.token(&config)?;
         let user = self.user_key(&config)?;
         let encryption = self.encryption_key(&config)?;
@@ -465,7 +520,7 @@ impl PushoverServer {
                     // A delivery group picks its members' devices itself.
                     return Ok(names.join(","));
                 }
-                match_devices(names, &account.devices)
+                match_devices(names, &account.devices, self.default_device.as_deref())
             };
             match outcome {
                 Ok(devices) => return Ok(devices.join(",")),
@@ -745,7 +800,7 @@ fn check_length(name: &str, value: &str, max: usize) -> Result<(), String> {
 
 /// Splits a comma-separated device list and checks each name
 /// (`[A-Za-z0-9_-]`, at most 25 characters).
-fn device_names(devices: &str) -> Result<Vec<String>, String> {
+pub(crate) fn device_names(devices: &str) -> Result<Vec<String>, String> {
     devices
         .split(',')
         .map(str::trim)
@@ -799,7 +854,11 @@ fn fit<'a>(requested: &str, names: &[&'a str]) -> Fit<'a> {
 
 /// Each device the call names as the account spells it; otherwise an error
 /// that names every unknown device, or else the first ambiguous one.
-fn match_devices(requested: &[String], devices: &[String]) -> Result<Vec<String>, String> {
+fn match_devices(
+    requested: &[String],
+    devices: &[String],
+    default: Option<&str>,
+) -> Result<Vec<String>, String> {
     let names: Vec<&str> = devices.iter().map(String::as_str).collect();
     let mut matched = Vec::with_capacity(requested.len());
     let mut unknown: Vec<&str> = Vec::new();
@@ -818,7 +877,7 @@ fn match_devices(requested: &[String], devices: &[String]) -> Result<Vec<String>
         }
     }
     if !unknown.is_empty() {
-        return Err(unknown_devices(&unknown, requested.len(), &names));
+        return Err(unknown_devices(&unknown, requested.len(), &names, default));
     }
     if let Some((name, devices)) = ambiguous {
         return Err(format!(
@@ -831,8 +890,14 @@ fn match_devices(requested: &[String], devices: &[String]) -> Result<Vec<String>
 }
 
 /// For one device asked for, the text measured with Gemma 4 E4B in otomo;
-/// for several, "the one" would invite to drop the others.
-fn unknown_devices(unknown: &[&str], requested: usize, devices: &[&str]) -> String {
+/// for several, "the one" would invite to drop the others. With a default
+/// device, leaving device out reaches that one, not all.
+fn unknown_devices(
+    unknown: &[&str],
+    requested: usize,
+    devices: &[&str],
+    default: Option<&str>,
+) -> String {
     let noun = if unknown.len() == 1 {
         "device"
     } else {
@@ -847,9 +912,10 @@ fn unknown_devices(unknown: &[&str], requested: usize, devices: &[&str]) -> Stri
     } else {
         ("ones", "them by their names")
     };
+    let omitted = default.map_or_else(|| "all of them".to_owned(), default_reach);
     format!(
         "Unknown {noun} {named}. The user's devices are {}: send again with the {ones} the user \
-         means (a phone, a laptop: tell {by_name}), or omit device to reach all of them.",
+         means (a phone, a laptop: tell {by_name}), or omit device to reach {omitted}.",
         devices.join(", ")
     )
 }
@@ -1315,12 +1381,12 @@ mod tests {
     fn devices_are_matched_to_the_accounts_spelling() {
         let devices = names(&["pixel9", "thinkpad"]);
         assert_eq!(
-            match_devices(&names(&["Pixel9", "thinkpad"]), &devices),
+            match_devices(&names(&["Pixel9", "thinkpad"]), &devices, None),
             Ok(names(&["pixel9", "thinkpad"]))
         );
         // One device asked for: the text measured with Gemma.
         assert_eq!(
-            match_devices(&names(&["Laptop"]), &devices),
+            match_devices(&names(&["Laptop"]), &devices, None),
             Err(
                 "Unknown device 'Laptop'. The user's devices are pixel9, thinkpad: send again \
                  with the one the user means (a phone, a laptop: tell it by its name), or omit \
@@ -1335,7 +1401,7 @@ mod tests {
     fn several_devices_asked_for_get_every_unknown_one_named() {
         let devices = names(&["pixel9", "thinkpad"]);
         assert_eq!(
-            match_devices(&names(&["thinkpad", "Laptop"]), &devices),
+            match_devices(&names(&["thinkpad", "Laptop"]), &devices, None),
             Err(
                 "Unknown device 'Laptop'. The user's devices are pixel9, thinkpad: send again \
                  with the ones the user means (a phone, a laptop: tell them by their names), or \
@@ -1344,7 +1410,7 @@ mod tests {
             )
         );
         assert_eq!(
-            match_devices(&names(&["Laptop", "pixel9", "tablet"]), &devices),
+            match_devices(&names(&["Laptop", "pixel9", "tablet"]), &devices, None),
             Err(
                 "Unknown devices 'Laptop', 'tablet'. The user's devices are pixel9, thinkpad: \
                  send again with the ones the user means (a phone, a laptop: tell them by their \
@@ -1358,11 +1424,11 @@ mod tests {
     fn a_name_that_fits_two_devices_but_for_case_is_refused() {
         let devices = names(&["Pixel", "pixel", "thinkpad"]);
         assert_eq!(
-            match_devices(&names(&["pixel"]), &devices),
+            match_devices(&names(&["pixel"]), &devices, None),
             Ok(names(&["pixel"]))
         );
         assert_eq!(
-            match_devices(&names(&["PIXEL"]), &devices),
+            match_devices(&names(&["PIXEL"]), &devices, None),
             Err(
                 "Device 'PIXEL' fits the user's devices Pixel and pixel, which differ only in \
                  case: send again with the one the user means, spelled as list_devices gives it."
@@ -1374,9 +1440,52 @@ mod tests {
     #[test]
     fn an_account_without_devices_is_named_as_such() {
         assert_eq!(
-            match_devices(&names(&["iphone"]), &[]),
+            match_devices(&names(&["iphone"]), &[], None),
             Err(
                 "Unknown device 'iphone'. Pushover lists no active device for the user.".to_owned()
+            )
+        );
+    }
+
+    /// With a default device, a notification without device does not reach
+    /// all devices: the texts say where it goes and how to reach all of them.
+    #[test]
+    fn a_default_device_is_named_where_the_texts_speak_of_all_devices() {
+        assert!(instructions(false, true, None).contains(
+            "ask for. Without device a notification reaches all of the user's devices, the phone \
+             included. Priority high"
+        ));
+        let one = instructions(true, false, Some("pixel_8"));
+        assert!(
+            one.contains(
+                "ask for. Without device a notification reaches only pixel_8, the default device \
+                 the user set; for all of the user's devices, name each of them as list_devices \
+                 gives them. Priority high"
+            ),
+            "{one}"
+        );
+        let two = instructions(true, false, Some("pixel_8,thinkpad"));
+        assert!(
+            two.contains(
+                "reaches only pixel_8 and thinkpad, the default devices the user set; for all"
+            ),
+            "{two}"
+        );
+        assert_eq!(
+            device_description("pixel_8"),
+            "Device name as list_devices gives it (several joined with commas). Device names are \
+             the user's own, such as iphone15 or work-mbp, never a word like phone or laptop, nor \
+             a person: call list_devices first. Omit to reach only pixel_8, the default device \
+             the user set; to reach all devices, name each of them."
+        );
+        let devices = names(&["pixel9", "thinkpad"]);
+        assert_eq!(
+            match_devices(&names(&["Laptop"]), &devices, Some("pixel9")),
+            Err(
+                "Unknown device 'Laptop'. The user's devices are pixel9, thinkpad: send again \
+                 with the one the user means (a phone, a laptop: tell it by its name), or omit \
+                 device to reach only pixel9, the default device the user set."
+                    .to_owned()
             )
         );
     }
@@ -1497,13 +1606,13 @@ mod tests {
             "Send a push notification to the user's own devices now; it cannot reach other \
              people. Only message is required. Returns the request ID."
         );
-        let full = instructions(false, true);
+        let full = instructions(false, true, None);
         assert!(full.contains("send_notification needs only message and sender;"));
         assert!(full.contains(
             "take its name. check_emergency_receipt and cancel_emergency_notification act on the \
              latest emergency notification unless you give a receipt. Pushover cannot schedule"
         ));
-        let otomo = instructions(true, false);
+        let otomo = instructions(true, false, None);
         assert!(otomo.contains("send_notification needs only message;"));
         assert!(otomo.contains("take its name. Pushover cannot schedule"));
         // The priorities stay described either way.

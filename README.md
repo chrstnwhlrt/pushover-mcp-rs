@@ -19,7 +19,7 @@ When a long task is done or something needs your decision, the assistant sends a
 - **Devices and quota** - target single devices (`list_devices`) and read the monthly message quota (`get_message_limits`)
 - **API etiquette** - at most two concurrent connections and receipt polls at least five seconds apart, as Pushover asks
 - **No secrets in the context** - the token, the user key and the encryption key appear neither in tool results nor in error messages or logs
-- **Live config** - the config file is read on every call, so a token added after the first start works without restarting the client
+- **Live config** - the config file is read on every call, so a token added after the first start works without restarting the client; only `default_device` is read at the start, as the tool texts name it
 - **End-to-end encryption** - with a key in the config, message, title and link leave the machine encrypted, and only Pushover's iOS and Android apps with the same key can read them
 
 ## Quick Start
@@ -55,7 +55,7 @@ The first start writes an empty config file, which only you can read on Linux an
 |-----|----------|---------|
 | `token` | Yes | API token of a Pushover application, from [pushover.net/apps/build](https://pushover.net/apps/build) |
 | `default_user_key` | Yes | Your user key (shown on [pushover.net](https://pushover.net/) after login) or a group key |
-| `default_device` | No | Device, or several joined with commas, for calls that name none |
+| `default_device` | No | Device, or several joined with commas, for calls that name none. Read when the server starts, since the instructions and the `device` parameter then name it instead of all devices: a change takes effect after a restart, and an invalid name stops the start |
 | `encryption_key` | No | Key for end-to-end encryption, 64 hexadecimal characters (see below) |
 
 `--config <PATH>` selects another file, for example for a second Pushover account:

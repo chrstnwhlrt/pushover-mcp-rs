@@ -87,13 +87,15 @@ async fn main() -> Result<()> {
         tracing::warn!("{e:#}");
         false
     });
+    let mut default_device = None;
     if created {
         tracing::warn!(
             "Created the config file {}; add the Pushover token and user key there",
             config_path.display()
         );
     } else {
-        // Tools read the file on every call; this only reports problems early.
+        // Tools read the file on every call; this reports problems early.
+        // default_device alone is taken from here: the tool texts name it.
         match config::load(&config_path) {
             Ok(config) => {
                 if config.token.is_empty() || config.default_user_key.is_none() {
@@ -110,9 +112,16 @@ async fn main() -> Result<()> {
                         config_path.display()
                     );
                 }
+                default_device = config.default_device;
             }
             Err(e) => tracing::warn!("{e:#}"),
         }
+    }
+    // The texts would name a default that no notification could reach.
+    if let Some(device) = &default_device
+        && let Err(e) = server::device_names(device)
+    {
+        anyhow::bail!("default_device in {}: {e}", config_path.display());
     }
 
     let user_agent = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
@@ -123,9 +132,10 @@ async fn main() -> Result<()> {
         env!("CARGO_PKG_NAME"),
         env!("CARGO_PKG_VERSION")
     );
-    let service = server::PushoverServer::new(config_path, api, sender, cli.max_priority)
-        .serve(stdio())
-        .await?;
+    let service =
+        server::PushoverServer::new(config_path, api, sender, cli.max_priority, default_device)
+            .serve(stdio())
+            .await?;
     service.waiting().await?;
     Ok(())
 }

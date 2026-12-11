@@ -806,6 +806,89 @@ fn the_default_device_from_the_config_is_used() {
     assert_eq!(devices, ["pixel_8", "iphone"]);
 }
 
+/// With `default_device` a notification without device does not reach all
+/// devices, so the texts name the default. It stays as at the start, so that
+/// texts and sending agree until the next start.
+#[test]
+fn a_default_device_is_named_and_kept_from_the_start() {
+    let dir = TempDir::new().unwrap();
+    let config = write_config(
+        &dir,
+        &json!({"token": TOKEN, "default_user_key": USER, "default_device": "pixel_8"}),
+    );
+    let api = FakeApi::start();
+    let mut server = Server::start(&config, &api);
+    let result = server.initialize("2025-11-25")["result"].clone();
+    let instructions = result["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains(
+            "Without device a notification reaches only pixel_8, the default device the user \
+             set; for all of the user's devices, name each of them as list_devices gives them."
+        ),
+        "{instructions}"
+    );
+    let tools = server.tools();
+    let send = tools
+        .iter()
+        .find(|tool| tool["name"] == "send_notification")
+        .unwrap();
+    let device = send["inputSchema"]["properties"]["device"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        device.ends_with(
+            "Omit to reach only pixel_8, the default device the user set; to reach all devices, \
+             name each of them."
+        ),
+        "{device}"
+    );
+    let error = server.call_err(
+        "send_notification",
+        &json!({"sender": SENDER, "message": "x", "device": "Laptop"}),
+    );
+    assert!(
+        error.ends_with("or omit device to reach only pixel_8, the default device the user set."),
+        "{error}"
+    );
+
+    // Changed after the start, the default would contradict the texts.
+    write_config(
+        &dir,
+        &json!({"token": TOKEN, "default_user_key": USER, "default_device": "iphone"}),
+    );
+    server.call_ok(
+        "send_notification",
+        &json!({"sender": SENDER, "message": "y"}),
+    );
+    let fields = api.requests().pop().unwrap().fields();
+    assert_eq!(field(&fields, "device"), Some("pixel_8"));
+}
+
+/// The texts would name a default device that nothing could reach.
+#[test]
+fn an_invalid_default_device_stops_the_start() {
+    let dir = TempDir::new().unwrap();
+    let config = write_config(
+        &dir,
+        &json!({"token": TOKEN, "default_user_key": USER, "default_device": "my phone"}),
+    );
+    // Without stdin a server that starts ends at once, and successfully.
+    let output = Command::new(env!("CARGO_BIN_EXE_pushover-mcp-rs"))
+        .arg("--config")
+        .arg(&config)
+        .args(["--api-url", "http://127.0.0.1:9/1"])
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("default_device in ")
+            && stderr.contains("Invalid device name \"my phone\""),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn attachments_are_uploaded_as_multipart() {
     let dir = TempDir::new().unwrap();

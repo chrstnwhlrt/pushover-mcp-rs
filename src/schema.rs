@@ -32,6 +32,15 @@ pub fn hide_property(schema: &mut JsonObject, name: &str) {
     }
 }
 
+/// Replaces the description of a property.
+pub fn describe_property(schema: &mut JsonObject, name: &str, description: &str) {
+    if let Some(Value::Object(properties)) = schema.get_mut("properties")
+        && let Some(Value::Object(property)) = properties.get_mut(name)
+    {
+        property.insert("description".into(), description.into());
+    }
+}
+
 fn resolve(node: Value, definitions: &Map<String, Value>) -> Value {
     let mut node = match node {
         Value::Array(items) => {
@@ -258,6 +267,23 @@ mod tests {
                 "type": "object",
                 "properties": {"message": {"type": "string"}},
                 "required": ["message"],
+            })
+        );
+    }
+
+    #[test]
+    fn a_described_property_gets_the_new_text_alone() {
+        let mut schema = object(json!({
+            "type": "object",
+            "properties": {"device": {"type": ["string", "null"], "description": "Old."}},
+        }));
+        describe_property(&mut schema, "device", "New.");
+        describe_property(&mut schema, "missing", "Nowhere.");
+        assert_eq!(
+            Value::Object(schema),
+            json!({
+                "type": "object",
+                "properties": {"device": {"type": ["string", "null"], "description": "New."}},
             })
         );
     }

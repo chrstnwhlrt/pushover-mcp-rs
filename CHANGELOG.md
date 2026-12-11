@@ -32,6 +32,14 @@
   the others. An account without active devices or without sounds gets a
   message that says so instead of an empty list. The texts for one unknown
   device and for an unknown sound stay as measured.
+- `default_device` is read when the server starts, no longer on every
+  call: a change in the config file takes effect after a restart, and an
+  invalid name stops the start. With it set, the instructions, the
+  `device` parameter and "Unknown device" said that a notification
+  without device reaches all devices; they now name the default device and
+  say how to reach all of them, and the texts and the sending agree until
+  the next start. Without `default_device` every text stays byte for
+  byte.
 - `mcp-tool-test/compare` sends `priority` 1 among its further requests,
   14 now.
 
