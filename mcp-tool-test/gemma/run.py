@@ -239,12 +239,18 @@ def server_limit(server_args, texts_file=None):
 
 
 def check_limit(name, server_args, texts_file=None):
-    """Stops before anything is asked when the server has another limit than the set is written for."""
-    wanted, limit = LIMITS[name], server_limit(server_args, texts_file)
-    if limit != wanted:
-        fitting = ", ".join(n for n, l in LIMITS.items() if l == limit)
-        sys.exit(f"--set {name} is written for a server with --max-priority {wanted}, this one has {limit}: add "
-                 f"--server-arg=--max-priority --server-arg={wanted}, or ask a set for {limit} ({fitting})")
+    """Stops before anything is asked when the server has another limit than the set is written for, with advice
+    that fits where the limit comes from: a second --max-priority would fail, and none helps against the texts."""
+    wanted = LIMITS[name]
+    own, limit = server_limit(server_args), server_limit(server_args, texts_file)
+    if limit == wanted:
+        return
+    other_set = f"ask a set for {limit} ({', '.join(n for n, l in LIMITS.items() if l == limit)})"
+    if own != limit:
+        sys.exit(f"--set {name} is written for a server with --max-priority {wanted}, but the texts emulate "
+                 f"{limit}: {other_set}, or take texts without that limit")
+    sys.exit(f"--set {name} is written for a server with --max-priority {wanted}, this one has {limit}: run it with "
+             f"--server-arg=--max-priority --server-arg={wanted}, or {other_set}")
 
 
 def score(tag, only="", match_api=True):

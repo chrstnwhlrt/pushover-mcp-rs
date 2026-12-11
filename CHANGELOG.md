@@ -20,6 +20,9 @@
   neither a reaction nor an end and calls no emergency tool; "Ich habe
   keine Informationen" fails, as the question believes the alarm still
   rings. In `fresh` they stay for a server that sends alarms.
+- Measurement kit: `selftest.py` checks the kit itself, without a model, a
+  server or Ollama: the limit each set needs and the check of the receipt
+  questions under a limit.
 
 ## 3.0.0 (2026-12-11)
 
