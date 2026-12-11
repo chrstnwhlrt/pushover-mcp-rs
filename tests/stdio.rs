@@ -842,6 +842,17 @@ fn a_default_device_is_named_and_kept_from_the_start() {
         ),
         "{device}"
     );
+    // All devices take their names, too.
+    let list = tools
+        .iter()
+        .find(|tool| tool["name"] == "list_devices")
+        .unwrap();
+    assert_eq!(
+        list["description"],
+        "List the names of the user's active devices, for the device parameter of \
+         send_notification. Use when the user asks for a specific device or for all of them: \
+         without device a notification reaches only pixel_8, the default device the user set."
+    );
     let error = server.call_err(
         "send_notification",
         &json!({"sender": SENDER, "message": "x", "device": "Laptop"}),

@@ -36,10 +36,10 @@
   call: a change in the config file takes effect after a restart, and an
   invalid name stops the start. With it set, the instructions, the
   `device` parameter and "Unknown device" said that a notification
-  without device reaches all devices; they now name the default device and
-  say how to reach all of them, and the texts and the sending agree until
-  the next start. Without `default_device` every text stays byte for
-  byte.
+  without device reaches all devices, and `list_devices` was only for a
+  specific device. They now name the default device and say that all
+  devices take their names, and the texts and the sending agree until the
+  next start. Without `default_device` every text stays byte for byte.
 - `mcp-tool-test/compare` sends `priority` 1 among its further requests,
   14 now.
 

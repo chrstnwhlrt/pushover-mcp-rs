@@ -55,7 +55,7 @@ The first start writes an empty config file, which only you can read on Linux an
 |-----|----------|---------|
 | `token` | Yes | API token of a Pushover application, from [pushover.net/apps/build](https://pushover.net/apps/build) |
 | `default_user_key` | Yes | Your user key (shown on [pushover.net](https://pushover.net/) after login) or a group key |
-| `default_device` | No | Device, or several joined with commas, for calls that name none. Read when the server starts, since the instructions and the `device` parameter then name it instead of all devices: a change takes effect after a restart, and an invalid name stops the start |
+| `default_device` | No | Device, or several joined with commas, for calls that name none. Read when the server starts, since the tool texts then name it instead of all devices: a change takes effect after a restart, and an invalid name stops the start |
 | `encryption_key` | No | Key for end-to-end encryption, 64 hexadecimal characters (see below) |
 
 `--config <PATH>` selects another file, for example for a second Pushover account:

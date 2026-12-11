@@ -108,6 +108,18 @@ fn device_description(default: &str) -> String {
     )
 }
 
+/// The description of `list_devices` with a default device. The one measured
+/// with Gemma 4 E4B in otomo keeps it for a specific device, while all
+/// devices now take their names, too.
+fn list_devices_description(default: &str) -> String {
+    format!(
+        "List the names of the user's active devices, for the device parameter of \
+         send_notification. Use when the user asks for a specific device or for all of them: \
+         without device a notification reaches {}.",
+        default_reach(default)
+    )
+}
+
 /// The description of `send_notification`; the tool attribute holds the
 /// variant with sender and alarms.
 fn send_description(fixed_sender: bool, alarms: bool) -> String {
@@ -224,6 +236,11 @@ impl PushoverServer {
             }
             route.attr.input_schema = Arc::new(input);
             route.attr.description = Some(send_description(fixed_sender.is_some(), alarms).into());
+        }
+        if let Some(default) = &default_device
+            && let Some(route) = tool_router.map.get_mut("list_devices")
+        {
+            route.attr.description = Some(list_devices_description(default).into());
         }
 
         Self {
@@ -1477,6 +1494,12 @@ mod tests {
              the user's own, such as iphone15 or work-mbp, never a word like phone or laptop, nor \
              a person: call list_devices first. Omit to reach only pixel_8, the default device \
              the user set; to reach all devices, name each of them."
+        );
+        assert_eq!(
+            list_devices_description("pixel_8"),
+            "List the names of the user's active devices, for the device parameter of \
+             send_notification. Use when the user asks for a specific device or for all of them: \
+             without device a notification reaches only pixel_8, the default device the user set."
         );
         let devices = names(&["pixel9", "thinkpad"]);
         assert_eq!(
