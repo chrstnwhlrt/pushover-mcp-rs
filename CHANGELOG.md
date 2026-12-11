@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 3.0.0 (2026-12-11)
+
+Calls that 2.x took are refused now where their form is not in the
+schema, hence the major version.
 
 ### Changed
 
@@ -40,6 +43,11 @@
   specific device. They now name the default device and say that all
   devices take their names, and the texts and the sending agree until the
   next start. Without `default_device` every text stays byte for byte.
+- Measured by otomo on 11.12.2026 with Gemma 4 E4B against 2.1.1:
+  catalogue 43 of 64 (2.1.1: 45), held-out requests 16 of 26 (15), fresh
+  ones 5 of 12 (7, the lost answers came without any tool call), Claude 22
+  of 26 in both. initialize and tools/list are word for word those of
+  2.1.1 apart from the version.
 - `mcp-tool-test/compare` sends `priority` 1 among its further requests,
   14 now.
 
