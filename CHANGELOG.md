@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Measurement kit: `run.py` and `claude_check.py` stop before asking when
+  the server's `--max-priority`, or a lower one the texts emulate, is not
+  the one the set is written for. Under another limit the server lowers or
+  leaves out what the checks expect: the catalogue without emergency came
+  to 72/96 on 09.11.2026, the receipt questions of `fresh` under normal to
+  0 of 8 on 11.12.2026.
+
 ## 3.0.0 (2026-12-11)
 
 Calls that 2.x took are refused now where their form is not in the

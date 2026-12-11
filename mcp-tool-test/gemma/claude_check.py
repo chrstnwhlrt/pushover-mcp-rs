@@ -88,6 +88,7 @@ def main():
     import cases as catalogue
     import run
     name = a.set or ("held" if a.held else "capped" if a.capped else "cases")
+    run.check_limit(name, a.server_arg, a.texts)
     pool = run.pools(catalogue)[name]
     chosen = [c for c in pool if not c["context"] and (not a.only or re.search(a.only, c["key"]))]
     WORK.mkdir(exist_ok=True)

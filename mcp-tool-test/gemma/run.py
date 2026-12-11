@@ -210,6 +210,43 @@ def pools(catalogue):
             "capped-silent": catalogue.CAPPED_SILENT, "wecker": catalogue.WECKER}
 
 
+# The --max-priority each set is written for, as the README gives it. Under another limit the server lowers or
+# leaves out what the checks expect, and the score says nothing about the model: the catalogue without emergency
+# came to 72/96 on 09.11.2026, the receipt questions of fresh under normal to 0 of 8 on 11.12.2026.
+LIMITS = {"cases": "emergency", "held": "emergency", "fresh": "emergency", "capped": "normal",
+          "capped-high": "high", "capped-low": "low", "capped-silent": "silent", "wecker": "normal"}
+PRIORITIES = ["silent", "low", "normal", "high", "emergency"]
+
+
+def server_limit(server_args, texts_file=None):
+    """The loudest priority the measured server sends: its --max-priority (normal without one, names or -2 to 2 as
+    the server takes them), or a lower one the texts emulate in textproxy.py."""
+    limit = "normal"
+    for i, arg in enumerate(server_args):
+        if arg.startswith("--max-priority="):
+            limit = arg.split("=", 1)[1]
+        elif arg == "--max-priority" and i + 1 < len(server_args):
+            limit = server_args[i + 1]
+    limit = limit.strip().lower()
+    limit = {"-2": "silent", "-1": "low", "0": "normal", "1": "high", "2": "emergency"}.get(limit, limit)
+    if limit not in PRIORITIES:
+        sys.exit(f"--max-priority {limit} is none of {', '.join(PRIORITIES)}")
+    if texts_file:
+        emulated = (json.loads(Path(texts_file).read_text() or "{}").get("emulate") or {}).get("max_priority")
+        if emulated in PRIORITIES and PRIORITIES.index(emulated) < PRIORITIES.index(limit):
+            limit = emulated
+    return limit
+
+
+def check_limit(name, server_args, texts_file=None):
+    """Stops before anything is asked when the server has another limit than the set is written for."""
+    wanted, limit = LIMITS[name], server_limit(server_args, texts_file)
+    if limit != wanted:
+        fitting = ", ".join(n for n, l in LIMITS.items() if l == limit)
+        sys.exit(f"--set {name} is written for a server with --max-priority {wanted}, this one has {limit}: add "
+                 f"--server-arg=--max-priority --server-arg={wanted}, or ask a set for {limit} ({fitting})")
+
+
 def score(tag, only="", match_api=True):
     import cases as catalogue
     # A request can be in two sets with a check of each (a server with --max-priority sends no alarm): the run's own
@@ -298,6 +335,7 @@ def main():
         catalogue.SENDER_RULE = "claude"
     if not a.judge:
         name = a.set or ("capped" if a.capped else "fresh" if a.fresh else "held" if a.held else "cases")
+        check_limit(name, a.server_arg, a.texts)
         chosen = [c for c in pools(catalogue)[name] if not a.only or re.search(a.only, c["key"])]
         WORK.mkdir(exist_ok=True)
         (WORK / f"{a.tag}.pool").write_text(name)
