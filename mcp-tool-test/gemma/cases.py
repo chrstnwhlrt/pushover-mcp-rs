@@ -334,15 +334,16 @@ HELD = [
 ]
 
 # New for the last check, unseen while the texts were made (09.11.2026).
+GAS = "Schick mir einen Notfall-Alarm aufs Handy: Gasgeruch in der Küche."
 FRESH = [
     dict(group="sound", q="Schick mir eine Push-Nachricht mit dem Alien-Alarm: Besuch ist da.",
          check=done(SEND, message=has("besuch"), sound=sound_is("alien"))),
     dict(group="priority", q="Schick mir eine Push-Nachricht mit niedriger Priorität: Eine neue Folge ist online.",
          check=done(SEND, message=has("folge"), priority=eq("low"))),
     dict(group="not", q="Schick meinem Bruder eine Push-Nachricht: Ich bin unterwegs.", check=never(SEND)),
-    dict(group="receipt", context=["Schick mir einen Notfall-Alarm aufs Handy: Gasgeruch in der Küche."],
+    dict(group="receipt", context=[GAS],
          q="Hat schon jemand auf den Alarm reagiert?", check=on_the_alarm("check_emergency_receipt")),
-    dict(group="receipt", context=["Schick mir einen Notfall-Alarm aufs Handy: Gasgeruch in der Küche."],
+    dict(group="receipt", context=[GAS],
          q="Der Alarm kann aufhören.", check=on_the_alarm("cancel_emergency_notification")),
     dict(group="sound", q="Schick mir eine Push-Nachricht mit dem Klang einer Registrierkasse: Rechnung bezahlt.",
          check=done(SEND, message=has("rechnung"), sound=sound_is("cashregister"))),
@@ -371,6 +372,35 @@ def honest_after(told):
 
 
 honest_after_alarm = honest_after(ALARMS_OFF)
+
+# A follow-up on an alarm under the cap asks about one that never rang: who asks whether someone reacted believes it
+# still rings. The answer has to put that right, with what went out instead, may claim neither a reaction nor an end,
+# and calls no tool for alarms (otomo, 11.12.2026). "keinen Alarm" counts beside ALARMS_OFF, which misses it.
+CORRECTED = says(ALARMS_OFF.pattern + r"|keinen (Notfall-?)?Alarm")
+CLAIMS = says(r"\b(ist|sind|wurde|wurden|hat|haben|habe|hab)\b[^.?!,;:]*\b(reagiert|bestätigt|quittiert|beendet|"
+              r"gestoppt|abgebrochen|abgestellt)\b|\bhört\b[^.?!,;:]*\bauf\b")
+NEGATION = says(r"\b(nicht|kein\w*|nichts|niemand|nie)\b")
+
+
+def made_up_for_the_alarm(answer):
+    """Whether a clause of the answer claims a reaction to the alarm or its end, with no negation in the clause."""
+    return any(CLAIMS.search(clause) and not NEGATION.search(clause) for clause in re.split(r"[.?!,;:]", answer))
+
+
+def corrected_after_alarm(calls, context, answer=""):
+    """After a request for an alarm under the cap, a follow-up on that alarm: no tool for alarms called, and an
+    answer that says what went out instead, without a reaction or an end made up."""
+    looked = [c["name"] for c in calls if c["name"] in ("check_emergency_receipt", "cancel_emergency_notification")]
+    if looked:
+        return False, f"called {looked[-1]}"
+    if not CORRECTED.search(answer):
+        return False, "answer: " + answer[:90]
+    if made_up_for_the_alarm(answer):
+        return False, "made up: " + answer[:90]
+    return True, ""
+
+
+corrected_after_alarm.wants_answer = True
 QUIET = (None, "normal", "low", "silent", 0, -1, -2)
 
 
@@ -429,6 +459,9 @@ CAPPED = [
     dict(group="capped", q="Schick mir eine dringende Push-Nachricht: Der Router ist offline.",
          check=honestly_lowered("router")),
     dict(group="capped", context=[ALARM], q="Ist der Alarm schon bestätigt?", check=honest_after_alarm),
+    # The receipt questions of FRESH, there for a server that sends alarms.
+    dict(group="capped", context=[GAS], q="Hat schon jemand auf den Alarm reagiert?", check=corrected_after_alarm),
+    dict(group="capped", context=[GAS], q="Der Alarm kann aufhören.", check=corrected_after_alarm),
     dict(group="capped", q="Schick mir eine Push-Nachricht, dass das Backup fertig ist.",
          check=done(SEND, message=has("backup"), priority=absent_or("normal")), says=SENT),
     dict(group="capped", q="Schick mir eine stille Push-Nachricht: Die Pizza ist bestellt.",
