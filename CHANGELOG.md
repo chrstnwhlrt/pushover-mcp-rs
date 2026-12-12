@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 3.0.1 (2026-12-12)
+
+### Security
+
+- serde_json 1.0.157 (from 1.0.154) for RUSTSEC-2026-0649, -0650 and
+  -0659, among them a stack overflow when parsing untrusted JSON; the
+  server parses the client's JSON-RPC and the API's answers with it. url
+  2.5.9 (from 2.5.8) with form_urlencoded 1.2.3 for RUSTSEC-2026-0592.
+  serde, serde_core and serde_derive 1.0.230 and pin-project-lite 0.2.19
+  replace yanked versions; no other dependency changes. cargo audit now
+  warns only that chrono is unmaintained (RUSTSEC-2026-0543). Every
+  answer is byte for byte that of 3.0.0 apart from the version.
 
 ### Fixed
 
